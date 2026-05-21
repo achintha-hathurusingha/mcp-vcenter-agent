@@ -6,6 +6,10 @@ from app.graph.entity_extraction import is_generic_entity
 
 
 BLOCKED_RISKS = {"low_risk", "approval_required", "destructive"}
+RAW_GOVC_TOOLS = {"govc_command", "govc.run_command", "run_govc", "raw_govc"}
+SHELL_TOOLS = {"shell", "shell_exec", "run_shell", "command", "exec", "bash", "powershell"}
+KUBECTL_TOOLS = {"kubectl", "kubectl_command", "run_kubectl"}
+ALLOWLISTED_MCP_TOOLS = {"mcp.default.server_info", "mcp.default.server_time", "mcp.default.echo_text"}
 REQUIRED_ARGS = {
     "get_vm_details": ("name",),
     "get_host_details": ("name",),
@@ -27,6 +31,11 @@ def validate_brain_plan(plan: BrainPlan) -> tuple[ValidationResult, list[dict]]:
             continue
         if step.action == "blocked":
             result.blocked_steps.append(step)
+            continue
+        raw_block_reason = _raw_block_reason(step)
+        if raw_block_reason:
+            result.blocked_steps.append(step)
+            result.fallback_reason = raw_block_reason
             continue
         if not step.tool_name or step.tool_name not in catalog:
             result.blocked_steps.append(step)
@@ -61,3 +70,16 @@ def _has_generic_entity(step: BrainPlanStep) -> bool:
         return is_generic_entity(str(step.arguments.get("name") or ""))
     return False
 
+
+def _raw_block_reason(step: BrainPlanStep) -> str | None:
+    tool_name = str(step.tool_name or "").strip()
+    normalized = tool_name.lower()
+    if normalized in RAW_GOVC_TOOLS:
+        return "RAW_GOVC_BLOCKED"
+    if normalized in SHELL_TOOLS:
+        return "SHELL_BLOCKED"
+    if normalized in KUBECTL_TOOLS:
+        return "KUBECTL_BLOCKED"
+    if normalized.startswith("mcp.") and tool_name not in ALLOWLISTED_MCP_TOOLS:
+        return "MCP_NOT_ALLOWLISTED"
+    return None

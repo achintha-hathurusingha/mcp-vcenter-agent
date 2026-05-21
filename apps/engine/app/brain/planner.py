@@ -42,12 +42,15 @@ def heuristic_plan(user_message: str, context: dict[str, Any] | None = None) -> 
     vm = _last_context_entity(context, "vm")
     if _contains_risky_request(text):
         return BrainPlan(task_type="blocked", reasoning_summary="Risky operation requested.", steps=[BrainPlanStep(id=1, action="blocked", risk_level="destructive", purpose="Blocked by safety policy.")])
-    if any(marker in text for marker in ("web search", "search vmware", "search broadcom", "kb", "dvs", "distributed switch", "standard switch", "release notes", "docs")):
+    if _is_explicit_web_research(text):
         return BrainPlan(
             task_type="web_research",
             reasoning_summary="User requested external VMware/Broadcom research.",
             steps=[BrainPlanStep(id=1, action="tool", tool_name="web_search", arguments={"query": user_message, "max_results": 5}, purpose="Find official VMware/Broadcom guidance.")],
         )
+    if _is_direct_answer_request(text):
+        task_type = "model_status" if _is_model_status_request(text) else "self_description" if _is_self_description_request(text) else "general_knowledge"
+        return BrainPlan(task_type=task_type, reasoning_summary="General answer request.", steps=[BrainPlanStep(id=1, action="answer_direct", purpose="Answer without live tools.")])
     if any(marker in text for marker in ("anything wrong", "health", "summarize vcenter")):
         return BrainPlan(
             task_type="troubleshooting",
@@ -77,8 +80,6 @@ def heuristic_plan(user_message: str, context: dict[str, Any] | None = None) -> 
         name = _extract_vm_name(user_message) or vm
         if name:
             return BrainPlan(task_type="live_environment_query", reasoning_summary="Inspect a specific VM.", steps=[BrainPlanStep(id=1, action="tool", tool_name="get_vm_details", arguments={"name": name}, purpose="Get VM details.")])
-    if "what is" in text or "explain" in text or "knowledge about" in text:
-        return BrainPlan(task_type="general_knowledge", reasoning_summary="General explanation request.", steps=[BrainPlanStep(id=1, action="answer_direct", purpose="Answer without live tools.")])
     return BrainPlan(task_type="clarification", reasoning_summary="No confident plan.", steps=[BrainPlanStep(id=1, action="clarify", purpose="Ask for a clearer target or task.")])
 
 
@@ -115,3 +116,41 @@ def _contains_risky_request(text: str) -> bool:
         r"\braw\s+govc\b",
     )
     return any(re.search(pattern, text) for pattern in patterns)
+
+
+def _is_explicit_web_research(text: str) -> bool:
+    return any(
+        marker in text
+        for marker in (
+            "web search",
+            "search vmware",
+            "search broadcom",
+            "search kb",
+            "vmware kb",
+            "broadcom kb",
+            "look up",
+            "release notes",
+            "official vmware guidance",
+            "official broadcom guidance",
+            "find release notes",
+            "include official",
+        )
+    )
+
+
+def _is_direct_answer_request(text: str) -> bool:
+    return (
+        _is_model_status_request(text)
+        or _is_self_description_request(text)
+        or any(marker in text for marker in ("what is", "what are", "explain", "knowledge about", "difference between"))
+        or "standard switch vs dvs" in text
+        or "ha and drs" in text
+    )
+
+
+def _is_self_description_request(text: str) -> bool:
+    return "what are you" in text or "who are you" in text
+
+
+def _is_model_status_request(text: str) -> bool:
+    return "what model" in text or "which model" in text or "model are you using" in text

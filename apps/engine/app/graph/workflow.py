@@ -97,6 +97,11 @@ async def brain_planner_node(state: AgentState) -> dict:
         return {"brain_enabled": False, "brain_fallback_reason": "BRAIN_PLANNER_DISABLED"}
     provider = create_llm_provider(settings)
     plan, fallback_reason = await create_brain_plan(provider, str(state.get("user_message") or ""), state.get("conversation_context") or {})
+    if fallback_reason and settings.brain_deterministic_fallback_enabled:
+        return {
+            "brain_enabled": False,
+            "brain_fallback_reason": fallback_reason,
+        }
     return {
         "brain_enabled": True,
         "brain_plan": plan.model_dump(),

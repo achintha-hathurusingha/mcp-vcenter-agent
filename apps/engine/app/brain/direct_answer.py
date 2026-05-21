@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.brain.prompts import DIRECT_ANSWER_SYSTEM
 from app.brain.schemas import BrainPlan
+from app.core.config import get_settings
 from app.graph.reporting import _general_knowledge_answer
 from app.llm.base import LLMMessage, LLMProvider
 
@@ -11,6 +12,12 @@ def direct_answer(plan: BrainPlan, user_message: str) -> str:
         return "This request is blocked by the safety policy. No action was taken."
     if plan.task_type == "clarification":
         return "I need a more specific VM, host, datastore, alarm, or documentation topic before I can continue. No action was taken."
+    if plan.task_type == "self_description":
+        return "I am the vCenter Agentic Ops assistant. I can answer VMware questions and, when enabled, plan validated read-only infrastructure checks through the backend. No action was taken."
+    if plan.task_type == "model_status":
+        settings = get_settings()
+        status = "enabled" if settings.llm_enabled else "disabled"
+        return f"LLM reporting is {status}. Configured provider: {settings.llm_provider}. Configured model: {settings.llm_model}. No action was taken."
     if plan.task_type == "general_knowledge":
         return f"{_general_knowledge_answer(user_message)}\n\nNo action was taken."
     return "I need more information before I can continue. No action was taken."

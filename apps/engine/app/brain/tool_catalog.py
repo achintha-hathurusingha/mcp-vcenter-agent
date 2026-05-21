@@ -106,7 +106,7 @@ def _entry(name: str, endpoint: str, description: str, input_schema: dict[str, s
         "endpoint": endpoint,
         "description": description,
         "risk_level": "read_only",
-        "backend": "backend",
+        "backend": _backend_for(name),
         "implemented": True,
         "enabled": True,
         "requires_approval": False,
@@ -167,3 +167,13 @@ def _examples_for(name: str) -> list[dict[str, Any]]:
     if name == "mcp.default.echo_text":
         return [{"arguments": {"text": "test"}}]
     return [{"arguments": {}}]
+
+
+def _backend_for(name: str) -> str:
+    if name.startswith("govc_"):
+        return "govc"
+    if name.startswith("vsphere_rest_"):
+        return "vsphere_rest"
+    if name.startswith("mcp.default."):
+        return "mcp"
+    return "pyvmomi"
