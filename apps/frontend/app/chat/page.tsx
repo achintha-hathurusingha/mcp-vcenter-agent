@@ -1,10 +1,12 @@
 'use client'
 
-import { Suspense } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { ChatComposer, ChatMessageList, PromptSuggestions } from '@/components/chat'
 import { ErrorState, PageHeader, RefreshButton, SectionCard, StatusBadge, ToolBadge } from '@/components/ui'
 import { useChatStream } from '@/hooks/use-chat-stream'
-import { useSearchParams } from 'next/navigation'
+import { api } from '@/lib/api'
+import type { PersistedSession } from '@/lib/types'
+import { useRouter, useSearchParams } from 'next/navigation'
 
 export default function ChatPage() {
   return (
@@ -15,6 +17,7 @@ export default function ChatPage() {
 }
 
 function ChatContent() {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const initialSessionId = searchParams.get('session_id')
   const { messages, sessionId, isStreaming, isLoadingHistory, streamError, sendMessage, startNewSession } = useChatStream(initialSessionId)
@@ -79,6 +82,12 @@ function ChatContent() {
           <SectionCard title="Prompt Suggestions">
             <PromptSuggestions onSelect={sendMessage} />
           </SectionCard>
+
+          <RecentSessions
+            activeSessionId={sessionId}
+            disabled={isStreaming}
+            onSelect={(selectedSessionId) => router.push(`/chat?session_id=${encodeURIComponent(selectedSessionId)}`)}
+          />
         </aside>
       </div>
 
@@ -88,5 +97,65 @@ function ChatContent() {
         </div>
       </div>
     </div>
+  )
+}
+
+function RecentSessions({
+  activeSessionId,
+  disabled,
+  onSelect,
+}: {
+  activeSessionId: string | null
+  disabled: boolean
+  onSelect: (sessionId: string) => void
+}) {
+  const [sessions, setSessions] = useState<PersistedSession[]>([])
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+
+  useEffect(() => {
+    let cancelled = false
+    setStatus('loading')
+    void api.getSessions().then((response) => {
+      if (cancelled) return
+      if (response.ok) {
+        setSessions(response.data.slice(0, 8))
+        setStatus('ready')
+      } else {
+        setStatus('failed')
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [activeSessionId])
+
+  return (
+    <SectionCard title="Previous Chats" description="Open a saved session.">
+      <div className="space-y-2">
+        {status === 'loading' ? <p className="text-sm text-ops-muted">Loading sessions...</p> : null}
+        {status === 'failed' ? <p className="text-sm text-ops-muted">Session history is unavailable.</p> : null}
+        {status === 'ready' && !sessions.length ? <p className="text-sm text-ops-muted">No previous chats yet.</p> : null}
+        {sessions.map((session) => {
+          const selected = session.session_id === activeSessionId
+          const label = session.last_message_preview || session.title || session.session_id
+          return (
+            <button
+              key={session.session_id}
+              type="button"
+              disabled={disabled || selected}
+              onClick={() => onSelect(session.session_id)}
+              className={`w-full rounded-xl border px-3 py-2 text-left text-sm transition ${
+                selected
+                  ? 'border-ops-info bg-ops-info/10 text-ops-ink'
+                  : 'border-ops-steel/10 bg-white text-ops-muted hover:border-ops-info hover:text-ops-ink disabled:cursor-not-allowed disabled:opacity-60'
+              }`}
+            >
+              <span className="block truncate font-semibold">{label}</span>
+              <span className="mt-1 block truncate font-mono text-[11px]">{session.session_id}</span>
+            </button>
+          )
+        })}
+      </div>
+    </SectionCard>
   )
 }

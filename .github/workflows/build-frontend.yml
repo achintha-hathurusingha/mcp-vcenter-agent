@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -40,4 +40,17 @@ jobs:
           tags: |
             ghcr.io/achi-456/agentic-nextjs:0.7.0
             ghcr.io/achi-456/agentic-nextjs:${{ github.sha }}
+
+      - name: Update Next.js deployment image
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          sed -i "s|image: ghcr.io/achi-456/agentic-nextjs:.*|image: ghcr.io/achi-456/agentic-nextjs:${GITHUB_SHA}|" k8s/apps/agentic-app/nextjs/deployment.yaml
+          if git diff --quiet; then
+            echo "Deployment image already points to ${GITHUB_SHA}"
+            exit 0
+          fi
+          git add k8s/apps/agentic-app/nextjs/deployment.yaml
+          git commit -m "chore(k8s): update nextjs image ${GITHUB_SHA} [skip ci]"
+          git push
 

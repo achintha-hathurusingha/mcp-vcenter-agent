@@ -125,9 +125,11 @@ export function useChatStream(initialSessionId?: string | null) {
   const [isLoadingHistory, setIsLoadingHistory] = useState(false)
   const [streamError, setStreamError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const activeStreamSessionRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!initialSessionId) return
+    if (activeStreamSessionRef.current === initialSessionId) return
     let cancelled = false
     setIsLoadingHistory(true)
     setStreamError(null)
@@ -154,6 +156,7 @@ export function useChatStream(initialSessionId?: string | null) {
     setIsStreaming(false)
     setIsLoadingHistory(false)
     setStreamError(null)
+    activeStreamSessionRef.current = null
     router.replace('/chat')
   }, [router])
 
@@ -180,6 +183,7 @@ export function useChatStream(initialSessionId?: string | null) {
       setMessages((current) => [...current, userMessage, assistantMessage])
       setStreamError(null)
       setIsStreaming(true)
+      activeStreamSessionRef.current = sessionId
 
       const controller = new AbortController()
       abortRef.current = controller
@@ -218,6 +222,7 @@ export function useChatStream(initialSessionId?: string | null) {
             if (event.type === 'start') {
               const incomingSession = event.payload.session_id
               if (typeof incomingSession === 'string') {
+                activeStreamSessionRef.current = incomingSession
                 setSessionId(incomingSession)
                 router.replace(`/chat?session_id=${encodeURIComponent(incomingSession)}`)
               }
@@ -272,7 +277,7 @@ export function useChatStream(initialSessionId?: string | null) {
         abortRef.current = null
       }
     },
-    [isStreaming, sessionId],
+    [isStreaming, router, sessionId],
   )
 
   return useMemo(
