@@ -21,7 +21,7 @@ spec:
         kubernetes.io/hostname: agentic-worker-02.dclab.local
       containers:
         - name: agent-engine
-          image: ghcr.io/achi-456/agentic-engine:3574fba46949f1af5ac81b7c2ad789e34ab66dde
+          image: ghcr.io/achi-456/agentic-engine:a49fbf84ebffa92976d5e05feb45fd27e66aca01
           ports:
             - containerPort: 8080
               name: http
