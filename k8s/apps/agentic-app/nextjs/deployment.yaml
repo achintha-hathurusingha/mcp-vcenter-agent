@@ -21,7 +21,7 @@ spec:
         role: app-worker
       containers:
         - name: nextjs
-          image: ghcr.io/achi-456/agentic-nextjs:46c055a1d3193b963fa30cbb26c567d38c0fd1bd
+          image: ghcr.io/achi-456/agentic-nextjs:c9901a3c1f053b8075bcd22307166ecaf3026feb
           ports:
             - containerPort: 3000
               name: http
