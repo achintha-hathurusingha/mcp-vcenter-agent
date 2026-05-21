@@ -70,6 +70,8 @@ async def web_research_agent_node(state: AgentState) -> dict[str, Any]:
     }
 
     decision = should_search_web(state)
+    if state.get("brain_enabled") and any((item.get("tool_name") == "web_search") for item in (state.get("tool_responses") or [])):
+        return {**base, "web_search_skipped_reason": "BRAIN_WEB_SEARCH_ALREADY_RUN"}
     if not decision["search"]:
         return {**base, "web_search_skipped_reason": decision["reason"]}
     if not settings.web_search_enabled:

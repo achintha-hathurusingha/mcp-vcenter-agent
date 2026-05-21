@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.core.config import get_settings
@@ -145,7 +146,7 @@ def _general_knowledge_answer(message: str) -> str:
         )
     if "vmotion" in lowered:
         return "vMotion moves a running VM from one ESXi host to another with minimal downtime, assuming shared or compatible storage, networking, and CPU compatibility are in place." + note
-    if "drs" in lowered or "ha" in lowered:
+    if re.search(r"\b(?:drs|ha)\b", lowered):
         return (
             "vSphere HA restarts VMs on surviving hosts after host failure. DRS balances VM placement across hosts based on resource demand and cluster policy."
             + note

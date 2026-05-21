@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     web_search_max_results: int = Field(default=5, alias="WEB_SEARCH_MAX_RESULTS")
     web_search_timeout_seconds: float = Field(default=20.0, alias="WEB_SEARCH_TIMEOUT_SECONDS")
     web_search_official_first: bool = Field(default=True, alias="WEB_SEARCH_OFFICIAL_FIRST")
+    brain_planner_enabled: bool = Field(default=False, alias="BRAIN_PLANNER_ENABLED")
+    brain_max_tool_iterations: int = Field(default=4, alias="BRAIN_MAX_TOOL_ITERATIONS")
+    brain_max_tools_per_batch: int = Field(default=4, alias="BRAIN_MAX_TOOLS_PER_BATCH")
+    brain_reflection_enabled: bool = Field(default=True, alias="BRAIN_REFLECTION_ENABLED")
+    brain_rolling_summary_enabled: bool = Field(default=True, alias="BRAIN_ROLLING_SUMMARY_ENABLED")
+    brain_tool_catalog_cache_seconds: int = Field(default=60, alias="BRAIN_TOOL_CATALOG_CACHE_SECONDS")
+    brain_deterministic_fallback_enabled: bool = Field(default=True, alias="BRAIN_DETERMINISTIC_FALLBACK_ENABLED")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 

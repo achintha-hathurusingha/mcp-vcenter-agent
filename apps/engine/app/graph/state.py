@@ -8,6 +8,13 @@ class AgentState(TypedDict, total=False):
     original_user_message: str
     conversation_context: dict[str, Any]
     context_resolution: dict[str, Any]
+    brain_enabled: bool
+    brain_plan: dict[str, Any]
+    brain_validation: dict[str, Any]
+    brain_reflection: dict[str, Any]
+    brain_fallback_reason: str | None
+    brain_iterations: int
+    known_entities: dict[str, Any]
     domain: str
     task_type: str
     object_type: str | None

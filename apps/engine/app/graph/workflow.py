@@ -4,13 +4,22 @@ from typing import Literal
 
 from langgraph.graph import END, START, StateGraph
 
+from app.brain.direct_answer import create_direct_answer
+from app.brain.entity_memory import update_known_entities
+from app.brain.planner import create_brain_plan
+from app.brain.reflection import reflect_on_results
+from app.brain.schemas import BrainPlan
+from app.brain.tool_executor import execute_brain_steps
+from app.brain.tool_validator import validate_brain_plan
 from app.clients.backend_client import BackendClient, BackendClientError
+from app.core.config import get_settings
 from app.graph.context_resolver import context_resolver_node
 from app.graph.intent_router import intent_router_node
 from app.graph.reporting import format_final_answer, summarize_tool_output, validate_state
 from app.graph.safety import safety_agent_node
 from app.graph.state import AgentState
 from app.llm.reporting import review_llm_report, select_final_answer, write_llm_report
+from app.llm.factory import create_llm_provider
 from app.websearch.research import web_research_agent_node
 
 
@@ -34,6 +43,43 @@ def route_by_intent(state: AgentState) -> Literal["blocked_agent", "tools_agent"
     return "vcenter_readonly_agent"
 
 
+def route_after_context(state: AgentState) -> Literal["brain_planner", "intent_router"]:
+    return "brain_planner" if get_settings().brain_planner_enabled else "intent_router"
+
+
+def route_after_brain_planner(state: AgentState) -> Literal["brain_policy_gate", "intent_router"]:
+    if not state.get("brain_enabled"):
+        return "intent_router"
+    plan = state.get("brain_plan") or {}
+    if not isinstance(plan, dict) or not plan.get("steps"):
+        return "intent_router"
+    return "brain_policy_gate"
+
+
+def route_after_brain_policy(state: AgentState) -> Literal["blocked_agent", "brain_direct_agent", "brain_tool_executor"]:
+    plan = state.get("brain_plan") or {}
+    validation = state.get("brain_validation") or {}
+    steps = plan.get("steps") if isinstance(plan, dict) else []
+    if validation.get("requires_approval_steps") or validation.get("blocked_steps"):
+        return "blocked_agent"
+    if not validation.get("allowed_steps"):
+        return "brain_direct_agent"
+    if any(isinstance(step, dict) and step.get("action") == "tool" for step in steps or []):
+        return "brain_tool_executor"
+    return "brain_direct_agent"
+
+
+def route_after_brain_reflection(state: AgentState) -> Literal["brain_policy_gate", "blocked_agent", "validation_agent"]:
+    reflection = state.get("brain_reflection") or {}
+    verdict = reflection.get("verdict")
+    if verdict == "blocked":
+        return "blocked_agent"
+    if verdict == "needs_more_tools" and reflection.get("next_tool_suggestions"):
+        if int(state.get("brain_iterations") or 0) < get_settings().brain_max_tool_iterations:
+            return "brain_policy_gate"
+    return "validation_agent"
+
+
 async def blocked_agent_node(state: AgentState) -> dict:
     return {
         "selected_agent": "blocked_agent",
@@ -43,6 +89,89 @@ async def blocked_agent_node(state: AgentState) -> dict:
 
 async def general_agent_node(state: AgentState) -> dict:
     return {"selected_agent": "general_agent", "findings": []}
+
+
+async def brain_planner_node(state: AgentState) -> dict:
+    settings = get_settings()
+    if not settings.brain_planner_enabled:
+        return {"brain_enabled": False, "brain_fallback_reason": "BRAIN_PLANNER_DISABLED"}
+    provider = create_llm_provider(settings)
+    plan, fallback_reason = await create_brain_plan(provider, str(state.get("user_message") or ""), state.get("conversation_context") or {})
+    return {
+        "brain_enabled": True,
+        "brain_plan": plan.model_dump(),
+        "brain_fallback_reason": fallback_reason,
+        "task_type": plan.task_type,
+        "domain": "brain",
+        "risk_level": _plan_risk(plan),
+    }
+
+
+async def brain_policy_gate_node(state: AgentState) -> dict:
+    plan = BrainPlan.model_validate(state.get("brain_plan") or {})
+    validation, tool_calls = validate_brain_plan(plan)
+    first = tool_calls[0] if tool_calls else {}
+    return {
+        "brain_validation": validation.model_dump(),
+        "tool_calls": tool_calls,
+        "tool_name": first.get("tool_name"),
+        "tool_endpoint": first.get("tool_endpoint"),
+        "tool_input": first.get("tool_input") or {},
+        "allowed": not bool(validation.blocked_steps or validation.requires_approval_steps),
+        "error_code": "TOOL_POLICY_BLOCKED" if validation.blocked_steps else "TOOL_REQUIRES_APPROVAL" if validation.requires_approval_steps else None,
+        "block_reason": _validation_block_reason(validation),
+    }
+
+
+async def brain_direct_agent_node(state: AgentState) -> dict:
+    plan = BrainPlan.model_validate(state.get("brain_plan") or {})
+    provider = create_llm_provider()
+    answer, llm_used = await create_direct_answer(provider, plan, str(state.get("user_message") or ""))
+    return {
+        "selected_agent": "brain_direct_agent",
+        "findings": [{"severity": "info", "message": plan.reasoning_summary}],
+        "deterministic_answer": answer,
+        "final_answer": answer,
+        "llm_used": llm_used,
+        "final_answer_source": "llm" if llm_used else "deterministic",
+    }
+
+
+async def brain_tool_executor_node(state: AgentState) -> dict:
+    validation = state.get("brain_validation") or {}
+    plan = BrainPlan.model_validate({"task_type": state.get("task_type") or "brain", "steps": validation.get("allowed_steps") or []})
+    tool_calls, responses, findings = await execute_brain_steps(plan.steps[: get_settings().brain_max_tools_per_batch])
+    previous_responses = list(state.get("tool_responses") or [])
+    previous_findings = list(state.get("findings") or [])
+    previous_calls = list(state.get("tool_calls") or [])
+    return {
+        "selected_agent": "brain_tool_executor",
+        "tool_calls": previous_calls + tool_calls,
+        "tool_responses": previous_responses + responses,
+        "tool_response": responses[0]["response"] if responses else None,
+        "findings": previous_findings + findings,
+        "known_entities": update_known_entities(state.get("known_entities") or {}, responses),
+        "brain_iterations": int(state.get("brain_iterations") or 0) + 1,
+    }
+
+
+async def brain_reflection_node(state: AgentState) -> dict:
+    if not get_settings().brain_reflection_enabled:
+        return {"brain_reflection": {"verdict": "complete", "reason": "Reflection disabled."}}
+    provider = create_llm_provider()
+    plan = BrainPlan.model_validate(state.get("brain_plan") or {"task_type": state.get("task_type") or "brain", "steps": []})
+    reflection = await reflect_on_results(provider, str(state.get("user_message") or ""), plan, state.get("tool_responses") or [])
+    update: dict = {"brain_reflection": reflection.model_dump()}
+    if reflection.verdict == "needs_more_tools" and reflection.next_tool_suggestions:
+        update["brain_plan"] = BrainPlan(
+            task_type=str(state.get("task_type") or "troubleshooting"),
+            reasoning_summary=reflection.reason,
+            steps=reflection.next_tool_suggestions,
+        ).model_dump()
+    if reflection.verdict == "needs_clarification" and reflection.missing_clarification:
+        update["final_answer"] = f"{reflection.missing_clarification}\n\nNo action was taken."
+        update["deterministic_answer"] = update["final_answer"]
+    return update
 
 
 async def tools_agent_node(state: AgentState) -> dict:
@@ -58,6 +187,12 @@ async def validation_agent_node(state: AgentState) -> dict:
 
 
 async def deterministic_report_agent_node(state: AgentState) -> dict:
+    if state.get("selected_agent") == "brain_direct_agent" and state.get("final_answer"):
+        return {
+            "deterministic_answer": state.get("final_answer"),
+            "final_answer": state.get("final_answer"),
+            "final_answer_source": state.get("final_answer_source", "deterministic"),
+        }
     answer = format_final_answer(state)
     return {"deterministic_answer": answer, "final_answer": answer, "final_answer_source": "deterministic"}
 
@@ -133,6 +268,11 @@ async def _execute_tool_call(call: dict) -> dict:
 def build_graph():
     graph = StateGraph(AgentState)
     graph.add_node("context_resolver", context_resolver_node)
+    graph.add_node("brain_planner", brain_planner_node)
+    graph.add_node("brain_policy_gate", brain_policy_gate_node)
+    graph.add_node("brain_direct_agent", brain_direct_agent_node)
+    graph.add_node("brain_tool_executor", brain_tool_executor_node)
+    graph.add_node("brain_reflection", brain_reflection_node)
     graph.add_node("intent_router", intent_router_node)
     graph.add_node("safety_agent", safety_agent_node)
     graph.add_node("blocked_agent", blocked_agent_node)
@@ -147,7 +287,12 @@ def build_graph():
     graph.add_node("final_response_selector", final_response_selector_node)
 
     graph.add_edge(START, "context_resolver")
-    graph.add_edge("context_resolver", "intent_router")
+    graph.add_conditional_edges("context_resolver", route_after_context)
+    graph.add_conditional_edges("brain_planner", route_after_brain_planner)
+    graph.add_conditional_edges("brain_policy_gate", route_after_brain_policy)
+    graph.add_edge("brain_tool_executor", "brain_reflection")
+    graph.add_conditional_edges("brain_reflection", route_after_brain_reflection)
+    graph.add_edge("brain_direct_agent", "validation_agent")
     graph.add_edge("intent_router", "safety_agent")
     graph.add_conditional_edges("safety_agent", route_by_intent)
     graph.add_edge("blocked_agent", "validation_agent")
@@ -161,6 +306,21 @@ def build_graph():
     graph.add_edge("llm_reviewer_agent", "final_response_selector")
     graph.add_edge("final_response_selector", END)
     return graph.compile()
+
+
+def _plan_risk(plan: BrainPlan) -> str:
+    for step in plan.steps:
+        if step.risk_level in {"destructive", "approval_required", "low_risk"}:
+            return step.risk_level
+    return "read_only"
+
+
+def _validation_block_reason(validation) -> str | None:
+    if validation.requires_approval_steps:
+        return "One or more LLM-proposed tools require approval and were blocked."
+    if validation.blocked_steps:
+        return validation.fallback_reason or "One or more LLM-proposed tools failed validation."
+    return None
 
 
 _GRAPH = None
