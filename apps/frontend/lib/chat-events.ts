@@ -13,6 +13,8 @@ export type ChatEventType =
   | "fallback_used"
   | "suggested_next_step"
   | "blocked"
+  | "approval_required"
+  | "approval_decision"
   | "error"
   | "done"
 
@@ -31,6 +33,8 @@ export type ChatEvent =
   | FallbackUsedEvent
   | SuggestedNextStepEvent
   | BlockedEvent
+  | ApprovalRequiredEvent
+  | ApprovalDecisionEvent
   | ErrorEvent
   | DoneEvent
 
@@ -38,6 +42,7 @@ export interface StartEvent {
   type: "start"
   session_id: string
   run_id?: string
+  resumed?: boolean
 }
 
 export interface IntentEvent {
@@ -118,6 +123,34 @@ export interface BlockedEvent {
   message: string
 }
 
+// ── Approval-gated actions ─────────────────────────────────────────────────
+
+export interface ActionProposal {
+  action_id: string
+  session_id: string
+  tool: string
+  label: string
+  risk: string
+  args: Record<string, unknown>
+  target: { name: string; power_state?: string | null; host?: string | null; tools_status?: string | null }
+  impact: string
+  /** Unix time (seconds) after which an approval is refused. */
+  expires_at: number
+}
+
+export type ApprovalDecision = "approve" | "reject"
+
+export interface ApprovalRequiredEvent {
+  type: "approval_required"
+  proposal: ActionProposal
+}
+
+export interface ApprovalDecisionEvent {
+  type: "approval_decision"
+  action_id: string
+  decision: ApprovalDecision
+}
+
 export interface ErrorEvent {
   type: "error"
   message: string
@@ -139,7 +172,7 @@ export interface ToolTraceEntry {
 
 export interface ChatMessage {
   id: string
-  role: "user" | "assistant" | "system"
+  role: "user" | "assistant" | "system" | "approval"
   content: string
   createdAt: string
   events?: ChatEvent[]
@@ -151,6 +184,9 @@ export interface ChatMessage {
   errorMessage?: string
   llmGenerated?: boolean
   fallbackUsed?: boolean
+  /** For role "approval": the proposed action and the person's decision, once made. */
+  proposal?: ActionProposal
+  decision?: ApprovalDecision
 }
 
 // ── Chat status ─────────────────────────────────────────────────────────────
@@ -162,6 +198,7 @@ export type ChatStatus =
   | "running_tool"
   | "streaming"
   | "blocked"
+  | "awaiting_approval"
   | "error"
 
 // ── SSE parsing helpers ─────────────────────────────────────────────────────

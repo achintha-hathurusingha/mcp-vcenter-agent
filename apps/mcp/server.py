@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.tools.registry import (
     get_tool, get_enabled_tools, format_tool_list, ToolDef, TOOLS
 )
+from app.safety.approval_token import ApprovalError, verify_approval
 
 app = FastAPI(title="vCenter MCP Server")
 
@@ -21,6 +22,11 @@ app.add_middleware(
 class ExecuteRequest(BaseModel):
     tool: str
     arguments: dict | None = None
+    approval_token: str | None = None
+
+
+def _backend_url() -> str:
+    return os.getenv("FASTAPI_INTERNAL_URL", "http://fastapi.agentic-app.svc.cluster.local:8000")
 
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
@@ -70,6 +76,14 @@ async def execute_tool(request: ExecuteRequest):
             detail=f"Tool '{request.tool}' is not available in Phase {tool.phase}. Risk: {tool.risk_level}.",
         )
 
+    if tool.requires_approval:
+        args = request.arguments or {}
+        try:
+            verify_approval(request.approval_token, tool=tool.name, args=args)
+        except ApprovalError as exc:
+            raise HTTPException(status_code=403, detail=f"Approval required: {exc}") from exc
+        return await _dispatch_action(tool.name, args, request.approval_token)
+
     if request.tool == "list_available_tools":
         return {
             "status": "success",
@@ -79,6 +93,30 @@ async def execute_tool(request: ExecuteRequest):
         }
 
     return await _dispatch(request.tool, request.arguments or {})
+
+
+async def _dispatch_action(tool_name: str, args: dict, approval_token: str | None) -> dict:
+    """Forward an approved write action to the backend, which verifies the token again."""
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=170.0) as client:
+            resp = await client.post(
+                f"{_backend_url()}/api/v1/actions/execute",
+                json={"tool": tool_name, "arguments": args, "approval_token": approval_token},
+            )
+        body = resp.json()
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "tool": tool_name, "summary": f"Backend unreachable: {str(exc)[:100]}"}
+
+    if resp.status_code == 200 and body.get("ok"):
+        return {"status": "success", "tool": tool_name, "data": body, "summary": body.get("summary", "Done.")}
+    return {
+        "status": "error",
+        "tool": tool_name,
+        "summary": body.get("message") or body.get("detail") or f"HTTP {resp.status_code}",
+        "error_code": body.get("error_code"),
+    }
 
 
 async def _dispatch(tool_name: str, args: dict) -> dict:

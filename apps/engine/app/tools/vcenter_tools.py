@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import structlog
 
 from app.tools.http_client import call_backend_get
@@ -232,19 +234,33 @@ LIST_AVAILABLE_TOOLS_SPEC = ToolSpec(
     cache_ttl_seconds=60,
 )
 
+# ── Approval-gated write tools ─────────────────────────────────────────────
+# Offered to the model only when ENABLE_WRITE_ACTIONS is on. The model can only
+# *propose* them: the graph routes every call to the approval workflow (plan ->
+# a person approves -> signed, single-use execution) and never to the ToolNode.
+# execute_tool() refuses them as a backstop.
+
+WRITE_ACTIONS_ENABLED = os.getenv("ENABLE_WRITE_ACTIONS", "false").lower() in ("1", "true", "yes")
+
+_APPROVAL_NOTE = (
+    " Calling this does not run it: it shows the user an approval card and waits."
+    " Use the VM's exact name. Propose one change at a time, and do not combine it"
+    " with other tool calls in the same step."
+)
+
 POWER_ON_VM_SPEC = ToolSpec(
     name="power_on_vm",
     display_name="Power On VM",
-    description="Power on a virtual machine.",
+    description="Power on one virtual machine." + _APPROVAL_NOTE,
     category=ToolCategory.VM_MANAGEMENT,
     risk_level=RiskLevel.APPROVAL_REQUIRED,
-    enabled=False,
-    implemented=False,
+    enabled=WRITE_ACTIONS_ENABLED,
+    implemented=True,
     requires_approval=True,
-    backend_endpoint=None,
+    cache_ttl_seconds=0,
     input_schema={
         "type": "object",
-        "properties": {"vm_name": {"type": "string", "description": "Name of the VM to power on"}},
+        "properties": {"vm_name": {"type": "string", "description": "Exact name of the VM to power on"}},
         "required": ["vm_name"],
     },
 )
@@ -252,16 +268,60 @@ POWER_ON_VM_SPEC = ToolSpec(
 POWER_OFF_VM_SPEC = ToolSpec(
     name="power_off_vm",
     display_name="Power Off VM",
-    description="Power off a virtual machine.",
+    description=(
+        "Power off one virtual machine. mode='guest' asks the guest OS to shut down cleanly"
+        " (needs VMware Tools); mode='hard' cuts power immediately and should only be used"
+        " when the user explicitly asks to force it." + _APPROVAL_NOTE
+    ),
     category=ToolCategory.VM_MANAGEMENT,
     risk_level=RiskLevel.APPROVAL_REQUIRED,
-    enabled=False,
-    implemented=False,
+    enabled=WRITE_ACTIONS_ENABLED,
+    implemented=True,
     requires_approval=True,
-    backend_endpoint=None,
+    cache_ttl_seconds=0,
     input_schema={
         "type": "object",
-        "properties": {"vm_name": {"type": "string", "description": "Name of the VM to power off"}},
+        "properties": {
+            "vm_name": {"type": "string", "description": "Exact name of the VM to power off"},
+            "mode": {"type": "string", "description": "'guest' (default, clean shutdown) or 'hard' (force)"},
+        },
+        "required": ["vm_name"],
+    },
+)
+
+REBOOT_GUEST_SPEC = ToolSpec(
+    name="reboot_guest",
+    display_name="Reboot Guest OS",
+    description="Restart the guest OS of one VM cleanly through VMware Tools." + _APPROVAL_NOTE,
+    category=ToolCategory.VM_MANAGEMENT,
+    risk_level=RiskLevel.APPROVAL_REQUIRED,
+    enabled=WRITE_ACTIONS_ENABLED,
+    implemented=True,
+    requires_approval=True,
+    cache_ttl_seconds=0,
+    input_schema={
+        "type": "object",
+        "properties": {"vm_name": {"type": "string", "description": "Exact name of the VM to reboot"}},
+        "required": ["vm_name"],
+    },
+)
+
+CREATE_SNAPSHOT_SPEC = ToolSpec(
+    name="create_snapshot",
+    display_name="Create Snapshot",
+    description="Take a disk-only snapshot of one VM (no memory, not quiesced)." + _APPROVAL_NOTE,
+    category=ToolCategory.SNAPSHOT,
+    risk_level=RiskLevel.LOW_RISK,
+    enabled=WRITE_ACTIONS_ENABLED,
+    implemented=True,
+    requires_approval=True,
+    cache_ttl_seconds=0,
+    input_schema={
+        "type": "object",
+        "properties": {
+            "vm_name": {"type": "string", "description": "Exact name of the VM"},
+            "snapshot_name": {"type": "string", "description": "Optional snapshot name (letters, numbers, . - _)"},
+        },
         "required": ["vm_name"],
     },
 )
@@ -372,4 +432,6 @@ def get_all_tool_specs() -> list[ToolSpec]:
         LIST_AVAILABLE_TOOLS_SPEC,
         POWER_ON_VM_SPEC,
         POWER_OFF_VM_SPEC,
+        REBOOT_GUEST_SPEC,
+        CREATE_SNAPSHOT_SPEC,
     ]

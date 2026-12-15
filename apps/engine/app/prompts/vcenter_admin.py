@@ -24,6 +24,19 @@ Answer style:
 - For errors, include: Objective, What I tried, Result, Suggested next step."""
 
 
+
+# Appended to SYSTEM_PROMPT only when ENABLE_WRITE_ACTIONS is on.
+WRITE_ACTIONS_PROMPT = """
+
+Approval-gated changes (enabled on this console):
+- You may propose exactly these changes with their tools: power_on_vm, power_off_vm, reboot_guest, create_snapshot.
+- Calling one of these tools does NOT run it. The console shows the user an approval card, and the system reports the result itself after they decide.
+- Propose one change at a time, for one VM, using its exact name. Never combine a change with other tool calls in the same step. If the name is unclear, look it up with a read-only tool first.
+- For power_off_vm use mode="guest" unless the user explicitly asks to force it (mode="hard").
+- Never propose deleting, reverting, migrating, resetting, maintenance mode, or changes to many VMs at once. Explain that these are not available.
+- Rules 5-7 still apply: you never claim to have made a change yourself."""
+
+
 def build_user_prompt(context: dict) -> str:
     parts = []
 

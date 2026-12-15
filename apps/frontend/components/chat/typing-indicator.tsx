@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   running_tool: "Running vCenter tool...",
   streaming: "Writing answer...",
   blocked: "Action blocked",
+  awaiting_approval: "Waiting for your approval...",
   error: "Error occurred",
 }
 

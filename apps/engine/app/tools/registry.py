@@ -126,14 +126,16 @@ async def execute_tool(name: str, args: dict, *, run_id: str | None = None) -> d
 
     spec = registered.spec
 
+    if spec.risk_level != RiskLevel.READ_ONLY or spec.requires_approval:
+        # Write tools only run through the approval workflow in the graph,
+        # which sends a signed approval token to the MCP server. Never here.
+        return {"ok": False, "error_code": "TOOL_REQUIRES_APPROVAL", "tool": name, "message": f"Tool '{name}' changes vCenter and can only run after a person approves it.", "risk_level": spec.risk_level.value}
+
     if not spec.enabled:
         return {"ok": False, "error_code": "TOOL_DISABLED", "tool": name, "message": f"Tool '{name}' is disabled in this phase.", "risk_level": spec.risk_level.value}
 
     if not spec.implemented:
         return {"ok": False, "error_code": "TOOL_NOT_IMPLEMENTED", "tool": name, "message": f"Tool '{name}' is not yet implemented.", "risk_level": spec.risk_level.value}
-
-    if spec.risk_level != RiskLevel.READ_ONLY:
-        return {"ok": False, "error_code": "TOOL_REQUIRES_APPROVAL", "tool": name, "message": f"Tool '{name}' requires approval and is disabled in Fix 5. Only read-only tools are available.", "risk_level": spec.risk_level.value}
 
     if registered.executor is None:
         return {"ok": False, "error_code": "TOOL_NO_EXECUTOR", "tool": name, "message": f"Tool '{name}' has no executor registered."}
