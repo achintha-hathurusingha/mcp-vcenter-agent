@@ -7,15 +7,15 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Card } from "@/components/ui/card"
-import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Loader2, Bot, X, ChevronRight, Zap, Server, HardDrive, Bell, Clock, Monitor, RefreshCw, Shield, Wrench, Lightbulb, AlertTriangle } from "lucide-react"
+import { Loader2, Bot, X, ChevronRight, Zap, Server, HardDrive, Bell, Clock, Monitor, RefreshCw, ShieldCheck, Wrench, Lightbulb, AlertTriangle } from "lucide-react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import type { ChatEvent, ChatMessage, ToolTraceEntry } from "@/lib/chat-events"
+import type { ActionProposal, ApprovalDecision, ChatEvent, ChatMessage, ToolTraceEntry } from "@/lib/chat-events"
+import { ApprovalCard } from "./approval-card"
 import { PlanCard } from "./plan-card"
 import { ToolCallCard } from "./tool-call-card"
 import { ToolResultCard } from "./tool-result-card"
@@ -45,7 +45,6 @@ export function AIAssistantPanel({ visible, onToggle }: { visible: boolean; onTo
   const [llmStatus, setLLMStatus] = useState<LLMStatus>({ configured: false, provider: null, model: null, ready: false })
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState("")
-  const [highRisk, setHighRisk] = useState(false)
   const [suggestedNext, setSuggestedNext] = useState<string | null>(null)
   const [connectModalOpen, setConnectModalOpen] = useState(false)
   const [pendingProvider, setPendingProvider] = useState<string | null>(null)
@@ -55,7 +54,7 @@ export function AIAssistantPanel({ visible, onToggle }: { visible: boolean; onTo
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  const { send, stop, isStreaming, sessionId, status, newSession } = useSSEChat()
+  const { send, respond, stop, isStreaming, sessionId, status, newSession } = useSSEChat()
 
   useEffect(() => { api.getLLMProviders().then(r => setProviders(r.providers)).catch(() => {}) }, [])
 
@@ -130,18 +129,8 @@ export function AIAssistantPanel({ visible, onToggle }: { visible: boolean; onTo
     }
   }
 
-  const handleShortcut = useCallback((prompt: string) => {
-    if (!providerConnected || !selectedModel) return
-
-    const userMsg: ChatMessage = {
-      id: `user-${Date.now()}`,
-      role: "user",
-      content: prompt,
-      createdAt: new Date().toISOString(),
-    }
-    setMessages(prev => [...prev, userMsg])
-    setSuggestedNext(null)
-
+  /** Add an empty assistant message and return handlers that fill it from the stream. */
+  const startAssistantTurn = useCallback(() => {
     const assistantId = `assistant-${Date.now()}`
     const currentTrace: ToolTraceEntry[] = []
     const currentEvents: ChatEvent[] = []
@@ -156,46 +145,84 @@ export function AIAssistantPanel({ visible, onToggle }: { visible: boolean; onTo
     }
     setMessages(prev => [...prev, assistantMsg])
 
-    send(
-      { message: prompt, session_id: sessionId, provider: selectedProvider, model: selectedModel, allow_high_risk: highRisk },
-      (evt: ChatEvent) => {
-        currentEvents.push(evt)
-        switch (evt.type) {
-          case "tool_call": {
-            currentTrace.push({ name: evt.tool, status: "running", args: evt.args })
-            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, toolTrace: [...currentTrace] } : m))
-            break
-          }
-          case "tool_cache_hit": {
-            const existing = currentTrace.find(t => t.name === evt.tool)
-            if (existing) existing.status = "success"
-            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, toolTrace: [...currentTrace] } : m))
-            break
-          }
-          case "tool_result": {
-            const idx = currentTrace.findIndex(t => t.name === evt.tool && t.status === "running")
-            if (idx >= 0) {
-              currentTrace[idx] = { ...currentTrace[idx], status: evt.status === "success" ? "success" : "error", summary: evt.summary || "", dataCount: evt.data_count }
-            }
-            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, toolTrace: [...currentTrace] } : m))
-            break
-          }
-          case "tool_error": {
-            currentTrace.push({ name: evt.tool, status: "error", summary: evt.message || evt.error_code || "Tool failed" })
-            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, toolTrace: [...currentTrace] } : m))
-            break
-          }
-          case "llm_start": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, llmGenerated: true } : m)); break
-          case "fallback_used": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, fallbackUsed: true } : m)); break
-          case "final": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: evt.content || "" } : m)); break
-          case "suggested_next_step": setSuggestedNext(evt.content || null); setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, suggestedNextStep: evt.content } : m)); break
-          case "blocked": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, blocked: true, blockedMessage: evt.message } : m)); break
-          case "error": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, error: true, errorMessage: evt.message, content: evt.message } : m)); break
+    const onEvent = (evt: ChatEvent) => {
+      currentEvents.push(evt)
+      switch (evt.type) {
+        case "tool_call": {
+          currentTrace.push({ name: evt.tool, status: "running", args: evt.args })
+          setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, toolTrace: [...currentTrace] } : m))
+          break
         }
-      },
-      (err) => { setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, error: true, errorMessage: err, content: `Error: ${err}` } : m)) },
+        case "tool_cache_hit": {
+          const existing = currentTrace.find(t => t.name === evt.tool)
+          if (existing) existing.status = "success"
+          setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, toolTrace: [...currentTrace] } : m))
+          break
+        }
+        case "tool_result": {
+          const idx = currentTrace.findIndex(t => t.name === evt.tool && t.status === "running")
+          if (idx >= 0) {
+            currentTrace[idx] = { ...currentTrace[idx], status: evt.status === "success" ? "success" : "error", summary: evt.summary || "", dataCount: evt.data_count }
+          }
+          setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, toolTrace: [...currentTrace] } : m))
+          break
+        }
+        case "tool_error": {
+          currentTrace.push({ name: evt.tool, status: "error", summary: evt.message || evt.error_code || "Tool failed" })
+          setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, toolTrace: [...currentTrace] } : m))
+          break
+        }
+        case "llm_start": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, llmGenerated: true } : m)); break
+        case "fallback_used": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, fallbackUsed: true } : m)); break
+        case "final": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: evt.content || "" } : m)); break
+        case "suggested_next_step": setSuggestedNext(evt.content || null); setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, suggestedNextStep: evt.content } : m)); break
+        case "blocked": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, blocked: true, blockedMessage: evt.message } : m)); break
+        case "approval_required": {
+          const proposal = evt.proposal
+          setMessages(prev => [...prev, {
+            id: `approval-${proposal.action_id}`,
+            role: "approval",
+            content: "",
+            createdAt: new Date().toISOString(),
+            proposal,
+          }])
+          break
+        }
+        case "error": setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, error: true, errorMessage: evt.message, content: evt.message } : m)); break
+      }
+    }
+    const onError = (err: string) => {
+      setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, error: true, errorMessage: err, content: `Error: ${err}` } : m))
+    }
+    return { onEvent, onError }
+  }, [])
+
+  const handleShortcut = useCallback((prompt: string) => {
+    if (!providerConnected || !selectedModel) return
+
+    const userMsg: ChatMessage = {
+      id: `user-${Date.now()}`,
+      role: "user",
+      content: prompt,
+      createdAt: new Date().toISOString(),
+    }
+    setMessages(prev => [...prev, userMsg])
+    setSuggestedNext(null)
+
+    const { onEvent, onError } = startAssistantTurn()
+    send(
+      { message: prompt, session_id: sessionId, provider: selectedProvider, model: selectedModel, allow_high_risk: false },
+      onEvent,
+      onError,
     )
-  }, [send, sessionId, selectedProvider, selectedModel, highRisk, providerConnected])
+  }, [send, sessionId, selectedProvider, selectedModel, providerConnected, startAssistantTurn])
+
+  /** Record the person's decision on the card, then stream the rest of the paused run. */
+  const decide = useCallback((proposal: ActionProposal, decision: ApprovalDecision) => {
+    setMessages(prev => prev.map(m => m.proposal?.action_id === proposal.action_id ? { ...m, decision } : m))
+    const { onEvent, onError } = startAssistantTurn()
+    respond(proposal, decision, onEvent, onError)
+  }, [respond, startAssistantTurn])
 
   const handleSend = () => {
     const text = input.trim()
@@ -341,6 +368,15 @@ export function AIAssistantPanel({ visible, onToggle }: { visible: boolean; onTo
               </Card>
             )}
 
+            {m.role === "approval" && m.proposal && (
+              <ApprovalCard
+                proposal={m.proposal}
+                decision={m.decision}
+                disabled={isStreaming}
+                onDecide={d => decide(m.proposal!, d)}
+              />
+            )}
+
             {m.role === "assistant" && (
               <div className="space-y-1.5">
                 {m.blocked && m.blockedMessage && <BlockedCard reason="approval_required" message={m.blockedMessage} />}
@@ -410,12 +446,10 @@ export function AIAssistantPanel({ visible, onToggle }: { visible: boolean; onTo
       </div>
 
       <div className="shrink-0 border-t border-sidebar-border px-5 py-3 space-y-2">
-        <div className="flex items-center gap-2">
-          <Switch checked={highRisk} onCheckedChange={setHighRisk} id="high-risk-switch" />
-          <label htmlFor="high-risk-switch" className={cn("text-[11px] cursor-pointer select-none", highRisk ? "text-red-400 font-medium" : "text-muted-foreground")}>
-            <Shield className="inline h-3 w-3 mr-1" />High-Risk Actions ({highRisk ? "allowed (may be blocked)" : "blocked"})
-          </label>
-        </div>
+        <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <ShieldCheck className="h-3 w-3 text-emerald-400" />
+          Power, reboot and snapshot requests wait for your approval. Deletes and migrations are not available.
+        </p>
         <div className="flex gap-2 items-end">
           <textarea
             ref={textareaRef}

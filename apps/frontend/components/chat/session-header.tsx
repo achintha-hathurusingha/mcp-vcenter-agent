@@ -22,6 +22,7 @@ const STATUS_DOT: Record<string, string> = {
   running_tool: "bg-blue-500 animate-pulse",
   streaming: "bg-blue-500 animate-pulse",
   blocked: "bg-amber-500",
+  awaiting_approval: "bg-amber-500 animate-pulse",
   error: "bg-red-500",
 }
 
@@ -36,7 +37,7 @@ export function SessionHeader({ sessionId, status, provider, model, onNewSession
           <p className="text-sm font-semibold text-sidebar-foreground">AI Assistant</p>
           <div className="flex items-center gap-1">
             <div className={cn("h-1.5 w-1.5 rounded-full", STATUS_DOT[status] || "bg-muted-foreground")} />
-            <p className="text-[11px] text-muted-foreground capitalize">{status}</p>
+            <p className="text-[11px] text-muted-foreground capitalize">{status.replace(/_/g, " ")}</p>
             {sessionId && (
               <span className="text-[9px] text-muted-foreground/50 ml-1 font-mono-code">
                 {sessionId.slice(0, 8)}...

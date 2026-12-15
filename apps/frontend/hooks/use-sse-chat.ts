@@ -1,10 +1,10 @@
 "use client"
 
 import { useCallback, useRef, useState } from "react"
-import type { ChatEvent, ChatStatus } from "@/lib/chat-events"
+import type { ActionProposal, ApprovalDecision, ChatEvent, ChatStatus } from "@/lib/chat-events"
 import { parseSSELine } from "@/lib/chat-events"
 
-export type { ChatEvent, ChatStatus }
+export type { ActionProposal, ApprovalDecision, ChatEvent, ChatStatus }
 
 export interface ChatStreamRequest {
   message: string
@@ -25,9 +25,11 @@ export function useSSEChat() {
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
-  const send = useCallback(
+  /** POST a JSON body and feed each SSE event from the response to onEvent. */
+  const streamPost = useCallback(
     async (
-      request: ChatStreamRequest,
+      path: string,
+      body: Record<string, unknown>,
       onEvent: (event: ChatEvent) => void,
       onError: (error: string) => void,
     ) => {
@@ -36,19 +38,13 @@ export function useSSEChat() {
       setError(null)
       const controller = new AbortController()
       abortRef.current = controller
+      let awaitingApproval = false
 
       try {
-        const res = await fetch(`${BASE_URL}/api/v1/chat/stream`, {
+        const res = await fetch(`${BASE_URL}${path}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-          body: JSON.stringify({
-            message: request.message,
-            session_id: request.session_id || sessionId,
-            provider: request.provider || "gemini",
-            model: request.model || "gemini-2.5-flash",
-            allow_high_risk: request.allow_high_risk || false,
-            page_context: request.page_context,
-          }),
+          body: JSON.stringify(body),
           signal: controller.signal,
         })
 
@@ -85,8 +81,12 @@ export function useSSEChat() {
             if (evt.type === "tool_call") setStatus("running_tool")
             if (evt.type === "llm_start" || evt.type === "token") setStatus("streaming")
             if (evt.type === "blocked") setStatus("blocked")
+            if (evt.type === "approval_required") {
+              awaitingApproval = true
+              setStatus("awaiting_approval")
+            }
             if (evt.type === "error") setStatus("error")
-            if (evt.type === "done") setStatus("ready")
+            if (evt.type === "done" && !awaitingApproval) setStatus("ready")
 
             onEvent(evt)
           }
@@ -101,7 +101,42 @@ export function useSSEChat() {
         setIsStreaming(false)
       }
     },
-    [sessionId],
+    [],
+  )
+
+  const send = useCallback(
+    (request: ChatStreamRequest, onEvent: (event: ChatEvent) => void, onError: (error: string) => void) =>
+      streamPost(
+        "/api/v1/chat/stream",
+        {
+          message: request.message,
+          session_id: request.session_id || sessionId,
+          provider: request.provider || "gemini",
+          model: request.model || "gemini-2.5-flash",
+          allow_high_risk: request.allow_high_risk || false,
+          page_context: request.page_context,
+        },
+        onEvent,
+        onError,
+      ),
+    [streamPost, sessionId],
+  )
+
+  /** Send the person's decision on a proposed action, then stream the rest of the run. */
+  const respond = useCallback(
+    (
+      proposal: ActionProposal,
+      decision: ApprovalDecision,
+      onEvent: (event: ChatEvent) => void,
+      onError: (error: string) => void,
+    ) =>
+      streamPost(
+        "/api/v1/chat/approve",
+        { session_id: proposal.session_id, action_id: proposal.action_id, decision },
+        onEvent,
+        onError,
+      ),
+    [streamPost],
   )
 
   const stop = useCallback(() => {
@@ -116,5 +151,5 @@ export function useSSEChat() {
     setError(null)
   }, [])
 
-  return { send, stop, newSession, isStreaming, sessionId, currentRunId, status, error }
+  return { send, respond, stop, newSession, isStreaming, sessionId, currentRunId, status, error }
 }

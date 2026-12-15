@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
+
+# Approval-gated write tools are only exposed when the deployment opts in.
+WRITE_ACTIONS_ENABLED = os.getenv("ENABLE_WRITE_ACTIONS", "false").lower() in ("1", "true", "yes")
+APPROVAL_GATED_TOOLS = ("power_on_vm", "power_off_vm", "reboot_guest", "create_snapshot")
 
 
 @dataclass
@@ -123,35 +128,35 @@ TOOLS: list[ToolDef] = [
     ToolDef(
         name="power_on_vm",
         display_name="Power On VM",
-        description="Power on a virtual machine.",
+        description="Power on a virtual machine. Runs only after a person approves it.",
         category="VM Management",
         risk_level="approval_required",
-        enabled=False,
-        implemented=False,
+        enabled=WRITE_ACTIONS_ENABLED,
+        implemented=True,
         requires_approval=True,
-        phase="future",
+        phase="2.0",
     ),
     ToolDef(
         name="power_off_vm",
         display_name="Power Off VM",
-        description="Power off a virtual machine. Supports graceful shutdown (requires VMware Tools) or forced hard power off.",
+        description="Power off a virtual machine. Graceful guest shutdown (needs VMware Tools) or forced hard power off. Runs only after a person approves it.",
         category="VM Management",
         risk_level="approval_required",
-        enabled=False,
-        implemented=False,
+        enabled=WRITE_ACTIONS_ENABLED,
+        implemented=True,
         requires_approval=True,
-        phase="future",
+        phase="2.0",
     ),
     ToolDef(
         name="reboot_guest",
         display_name="Reboot Guest",
-        description="Graceful guest OS reboot (requires VMware Tools).",
+        description="Graceful guest OS reboot (requires VMware Tools). Runs only after a person approves it.",
         category="VM Management",
         risk_level="approval_required",
-        enabled=False,
-        implemented=False,
+        enabled=WRITE_ACTIONS_ENABLED,
+        implemented=True,
         requires_approval=True,
-        phase="future",
+        phase="2.0",
     ),
     ToolDef(
         name="reset_vm",
@@ -257,13 +262,13 @@ TOOLS: list[ToolDef] = [
     ToolDef(
         name="create_snapshot",
         display_name="Create Snapshot",
-        description="Create a snapshot of a VM with optional memory capture.",
+        description="Create a snapshot of a VM (disk only). Runs only after a person approves it.",
         category="VM Snapshots",
         risk_level="low_risk",
-        enabled=False,
-        implemented=False,
+        enabled=WRITE_ACTIONS_ENABLED,
+        implemented=True,
         requires_approval=True,
-        phase="future",
+        phase="2.0",
     ),
     ToolDef(
         name="revert_to_snapshot",
@@ -455,16 +460,23 @@ def format_tool_list() -> str:
         lines.append(f"## {cat}\n")
         for t in tools:
             status = ""
-            if t.enabled and t.implemented:
+            if t.enabled and t.implemented and t.requires_approval:
+                status = "Available with approval: runs only after you approve it in the console"
+            elif t.enabled and t.implemented:
                 status = "Available now"
             elif t.risk_level == "read_only" and t.phase != "1.4":
                 status = "Planned"
+            elif t.requires_approval and t.implemented:
+                status = "Approval required: switched off on this deployment"
             elif t.requires_approval:
-                status = "Approval required / disabled in Phase 1.4"
+                status = "Blocked: not supported, even with approval"
             else:
                 status = "Disabled in this phase"
             lines.append(f"- **{t.name}** — {t.description}  ")
             lines.append(f"  *{status}*  \n")
     lines.append("---")
-    lines.append("Only read-only tools are currently executable. Destructive operations require future phase approval gates.")
+    if WRITE_ACTIONS_ENABLED:
+        lines.append("Read-only tools run straight away. Power on/off, guest reboot and snapshot creation pause for your approval first. Deletes, reverts, migrations and maintenance mode stay blocked.")
+    else:
+        lines.append("Only read-only tools are currently executable. Approval-gated actions are switched off on this deployment.")
     return "\n".join(lines)

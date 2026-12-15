@@ -20,6 +20,13 @@ class AgentState(TypedDict, total=False):
     current_step: dict | None
     risk: str | None
     approval: dict | None
+
+    # Approval-gated write actions (one per turn)
+    action_call: dict | None
+    proposal: dict | None
+    action_outcome: str | None
+    action_reason: str | None
+    action_result: dict | None
     
     # Tooling
     tool_results: list[dict]

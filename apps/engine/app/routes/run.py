@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.graph.turn_state import fresh_turn_state
 from app.runtime import runtime
 
 router = APIRouter()
@@ -24,18 +25,14 @@ async def run_agent(request: RunRequest) -> StreamingResponse:
         try:
             graph = await runtime.graph()
             config = {"configurable": {"thread_id": session_id}}
-            from langchain_core.messages import HumanMessage
-            initial_state = {
-                "session_id": session_id,
-                "user_message": request.message,
-                "messages": [HumanMessage(content=request.message)],
-                "status": "thinking",
-            }
+            initial_state = fresh_turn_state(session_id=session_id, message=request.message)
 
             yield f"data: {json.dumps({'type': 'session', 'session_id': session_id})}\n\n"
 
             async for event in graph.astream(initial_state, config=config):
                 for node_name, node_output in event.items():
+                    if not isinstance(node_output, dict):
+                        continue  # "__interrupt__": the run is paused for approval
                     # Extract string representation of messages
                     safe_output = {}
                     for k, v in node_output.items():
