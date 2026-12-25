@@ -2,12 +2,13 @@
 
 **Ask your VMware vCenter questions in plain English.** An AI agent that inventories, inspects and diagnoses a vSphere environment through a typed tool server, with a safety layer that blocks destructive operations.
 
-> **Status: v0.1, read-only phase.** Inspection and diagnosis tools are live. Write operations (power, snapshots, migration) are defined in the tool registry but disabled until an approval workflow is built.
+> **Status: v0.1, read-only phase.** Inspection and diagnosis tools are live. Write operations (power, snapshots, migration) are defined in the tool registry but disabled on `main`. An approval workflow is in progress on `feat/v0.2-approval-workflow`.
 
 ## What it does
 
 - **Chat with your infrastructure:** "Which VMs are powered off?", "How healthy are my datastores?", "Show me the RKE2 cluster nodes". Answers stream back token by token.
 - **Grounded answers:** the agent calls real vCenter tools (pyVmomi) and answers from their output, not from the model's memory.
+- **How it answers:** keyword rules pick the tool, and the LLM writes the answer from the tool's output.
 - **Safe by default:** a safety node classifies every request before any tool runs. High-risk actions (power off, delete, snapshot revert, vMotion, maintenance mode) are blocked, and the tool server itself rejects any tool that is not enabled.
 - **Swappable models:** Anthropic Claude, Google Gemini, or any OpenAI-compatible endpoint, selected through a provider factory.
 - **Dashboard:** inventory, monitoring, chat sessions, health and settings pages. vCenter and LLM credentials are entered in the UI and stored as Kubernetes Secrets.
